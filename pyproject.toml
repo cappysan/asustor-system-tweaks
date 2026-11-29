@@ -8,7 +8,7 @@
 dynamic = ["dependencies"]
 
 name = "cappysan-system-tweaks"
-version = "2026.11.29-r115"
+version = "2026.11.29-r116"
 authors = [
   {name = "Julien Lecomte", email = "julien@cappysan.dev"}
 ]
@@ -24,7 +24,7 @@ Homepage = "https://gitlab.com/cappysan/asustor/persistence"
 # Other tools
 # ------------------------------------------------------------------------------
 [tool.bumpversion]
-current_version = "2026.11.29-r115"
+current_version = "2026.11.29-r116"
 
 parse = """(?x)
   (?P<major>0|[1-9]\\d*)\\.
