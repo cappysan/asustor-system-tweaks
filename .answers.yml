@@ -10,10 +10,14 @@ answers:
   - author: "Julien Lecomte"
   - email: "julien@cappysan.dev"
 
-  - project_name: "cappysan-persistence"
-  - project_slug: "cappysan-persistence"
-  - project_url: "https://gitlab.com/cappysan/asustor/persistence"
+  - project_name: "cappysan-system-tweaks"
   - project_description: "Persistent configuration handling."
+  - license: "MIT"
+  - version: "2026.11.29-r115"
+  - version_style: "semver-rev"
+  - project_url: "https://gitlab.com/cappysan/asustor/persistence"
+
+  - project_slug: "project_slug"
 
   - has_documentation: False
   - documentation_url: ""
@@ -26,9 +30,6 @@ answers:
   - has_precommit_codespell: True
   - has_precommit_nitpick: True
 
-  - license: "MIT"
-  - version: "2026.6.8-r83"
-  - version_style: "calver-rev"
   - copyright_string: "Cappysan, Julien Lecomte, and contributors"
 
   - keep_placeholders: False
@@ -37,18 +38,22 @@ answers:
   - template_version: "1.1.0-r4"
 
   - creation_year: "2026"
-  - last_update: "2026-06-16 05:26:44"
+  - last_update: "2026-07-07 11:04:18"
 
   - maintainer: "Cappysan"
   - developer: "Cappysan"
 
   - app_name: "Persistence"
+  - git_name: "git_name"
+  - ui_name: "ui_name"
   - cfg_name: "persistence"
-  - cappysan_name: "cappysan-persistence"
+  - ui_name: "ui_name"
+  - cappysan_name: "cappysan-system-tweaks"
   - asustor_name: "asustor-persistence"
 
   - apk_description: "Enable changing /etc configuration files on boot"
   - has_adm_desktop: True
+  - architecture: any
 
   # Items without visible questions:
   - depends: '"python3(>=3.10.0)"'
@@ -56,3 +61,5 @@ answers:
   - boot_priority_start: 50
   - boot_priority_stop: 80
   - has_upstream: False
+  - has_docker: False
+  - port: 0

@@ -1,18 +1,17 @@
 {
   "general": {
     "architecture": "any",
-    "conflicts": [],
     "depends": [
       "python3(>=3.10.0)"
     ],
     "email": "julien@cappysan.dev",
     "firmware": "5.0.0",
     "maintainer": "Cappysan",
-    "name": "Persistence",
-    "package": "cappysan-persistence",
-    "version": "2026.6.8-r83",
+    "name": "System Tweaks",
+    "package": "cappysan-system-tweaks",
+    "version": "2026.11.29-r115",
     "developer": "Cappysan",
-    "website": "https://gitlab.com/cappysan/asustor/persistence"
+    "website": "https://asustor.cappysan.dev"
   },
   "adm-desktop": {
     "app": {
@@ -23,8 +22,8 @@
       "css": [
         "persistence.css"
       ],
-      "module": "AS.ARC.apps.persistence.main",
-      "langTag": "PERSISTENCE"
+      "module": "AS.ARC.apps.systemtweaks.main",
+      "langTag": "SYSTEMTWEAKS"
     },
     "privilege": {
       "accessible": "administrators",
@@ -32,16 +31,10 @@
     }
   },
   "register": {
-    "share-folder": [
-      {
-        "name": "Configuration",
-        "description": "Application configuration"
-      }
-    ],
     "boot-priority": {
-      "x-comment": "docker-ce start order is 65",
-      "start-order": 50,
-      "stop-order": 80
+      "x-comment": "Start early (docker-ce start order is 65), stop late",
+      "start-order": 5,
+      "stop-order": 95
     }
   }
 }

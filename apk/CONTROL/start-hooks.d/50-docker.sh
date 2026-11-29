@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # SPDX-License-Identifier: MIT
 #
-. /usr/local/AppCentral/cappysan-persistence/.env.install
+. /usr/local/AppCentral/cappysan-system-tweaks/.env.install
 cd ${APKG_PKG_DIR:-/nonexistent} || exit 1
 . ${APKG_PKG_DIR}/env
 
@@ -10,7 +10,11 @@ cd ${APKG_PKG_DIR:-/nonexistent} || exit 1
 # cf: https://docs.docker.com/engine/logging/drivers/json-file/
 #     https://docs.docker.com/engine/logging/drivers/local/
 #
-if test ! -f ${APKG_CFG_DIR}/etc/docker/daemon.json; then
+# Settings: /usr/etc/cappysan.conf, section [DOCKER], cf: CONTROL/tweaks.py
+DAEMON_JSON=/tmp/cappysan-system-tweaks.daemon.json
+/usr/local/bin/python3 ${APKG_PKG_DIR}/CONTROL/tweaks.py docker-content > ${DAEMON_JSON}
+if test ! -s ${DAEMON_JSON}; then
+  rm -f ${DAEMON_JSON}
   exit 0
 fi
 
@@ -19,10 +23,6 @@ if test ! -f /usr/local/AppCentral/docker-ce/CONTROL/start-stop.sh; then
   exit 0
 fi
 
-if test ! -f ${APKG_CFG_DIR}/etc/docker/daemon.json; then
-  logger "[${WHAT}] Not reloading docker-ce, replacement daemon.json does not exist."
-  exit 0
-fi
 
 
 # Create an empty file if needed so that we don't backup our own version
@@ -36,13 +36,13 @@ fi
 
 # Compare file about to be installed and current configuration,
 # If it's the same, skip it
-if diff -abq ${APKG_CFG_DIR}/etc/docker/daemon.json /etc/docker/daemon.json >/dev/null; then
+if diff -abq ${DAEMON_JSON} /etc/docker/daemon.json >/dev/null; then
   # Files are the same.
   logger "[${WHAT}] Not reloading docker-ce, no configuration change."
   exit 0
 fi
 
-cp -f ${APKG_CFG_DIR}/etc/docker/daemon.json /etc/docker/daemon.json
+cp -f ${DAEMON_JSON} /etc/docker/daemon.json
 chown root:root /etc/docker/daemon.json
 
 if test "$x{DOCKER_RELOAD}" == "x0"; then

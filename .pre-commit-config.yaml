@@ -40,9 +40,16 @@ repos:
 
 
   - repo: "https://github.com/codespell-project/codespell"
-    rev: v2.4.2
+    rev: v2.4.3
     hooks:
     - id: codespell
       name: "run codespell"
       additional_dependencies:
         - tomli
+
+
+  - repo: "https://github.com/andreoliwa/nitpick"
+    rev: v0.38.1
+    hooks:
+      - id: nitpick-check
+        name: "run nitpick check"

@@ -1,4 +1,4 @@
-.app-cappysan-persistence .x-fieldset-header-text {
+.app-cappysan-system-tweaks .x-fieldset-header-text {
     font-weight: bold !important;
 }
 
@@ -19,4 +19,13 @@
 .persistence-conf-view textarea {
     font-family: "Lucida Console", "Courier New", Courier, monospace !important;
     font-size:   13px !important;
+}
+
+/* Read-only result boxes stay grey, even when clicked */
+.persistence-readonly-area textarea,
+.persistence-readonly-area textarea:focus,
+.persistence-readonly-area.x-form-focus textarea,
+.persistence-readonly-area .x-form-focus {
+    background-color: #f0f0f0 !important;
+    background-image: none !important;
 }

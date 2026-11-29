@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 #
 # ------------------------------------------------------------------------------
-. /usr/local/AppCentral/cappysan-persistence/.env.install
+. /usr/local/AppCentral/cappysan-system-tweaks/.env.install
 cd ${APKG_PKG_DIR:-/nonexistent} || exit 1
 if test -f ${APKG_PKG_DIR}/env; then
   . ${APKG_PKG_DIR}/env
@@ -11,7 +11,7 @@ fi
 
 case $1 in
   start)
-    logger "[${WHAT}] Activating configuration persistence..."
+    logger "[${WHAT}] Applying system tweaks..."
     touch "${APKG_PKG_DIR}/active"
     ./CONTROL/start-hook.sh
     ;;
@@ -22,7 +22,7 @@ case $1 in
       logger "[${WHAT}] Not removing user configuration since it's an upgrade..."
       exit 0
     fi
-    logger "[${WHAT}] Removing configuration persistence..."
+    logger "[${WHAT}] Removing system tweaks..."
     rm -f "${APKG_PKG_DIR}/active"
     ./CONTROL/stop-hook.sh
     ;;

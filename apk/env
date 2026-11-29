@@ -5,12 +5,12 @@ function logger() {
   syslog --log 0 --level 0 --user SYSTEM --event "${@}"
 }
 
-WHAT=Persistence
+WHAT="System Tweaks"
 
 # User
 # ====
 export APKG_USER=admin
 export APKG_GROUP=root
-export HOME=/share/Configuration/persistence
+export HOME=/root
 
 # vim: ft=sh
