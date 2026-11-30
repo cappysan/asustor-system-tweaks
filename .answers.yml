@@ -13,7 +13,7 @@ answers:
   - project_name: "cappysan-system-tweaks"
   - project_description: "Persistent configuration handling."
   - license: "MIT"
-  - version: "2026.11.29-r120"
+  - version: "2026.11.29-r121"
   - version_style: "semver-rev"
   - project_url: "https://gitlab.com/cappysan/asustor/persistence"
 
