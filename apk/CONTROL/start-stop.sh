@@ -14,6 +14,8 @@ case $1 in
     logger "[${WHAT}] Applying system tweaks..."
     touch "${APKG_PKG_DIR}/active"
     ./CONTROL/start-hook.sh
+    # Watchdog, cf: watchdog. Added again in case the crontab was reset.
+    (crontab -l 2>/dev/null; echo "*/2 * * * * ${APKG_PKG_DIR}/CONTROL/start-stop.sh watchdog >/dev/null 2>&1") | sort | uniq | crontab -
     ;;
 
   stop)
@@ -31,6 +33,16 @@ case $1 in
     # Do not switch files off/on in sequence, just do it once.
     # Otherwise it'll restart docker both times
     ./CONTROL/start-stop.sh start
+    ;;
+
+  watchdog)
+    # Run every 2 minutes by cron, only while the package is active (not disabled
+    # in App Central): /etc/resolv.conf is replaced by ADM, for example when Docker restarts.
+    test -f "${APKG_PKG_DIR}/active" || exit 0
+    # Only one watchdog at a time
+    mkdir /var/run/cappysan-system-tweaks-watchdog 2>/dev/null || exit 0
+    /usr/local/bin/python3 ${APKG_PKG_DIR}/CONTROL/tweaks.py dns-check
+    rmdir /var/run/cappysan-system-tweaks-watchdog
     ;;
 
   reload)

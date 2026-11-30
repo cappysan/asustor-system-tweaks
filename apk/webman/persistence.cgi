@@ -1,5 +1,5 @@
 #!/usr/local/bin/python3
-import os, sys, json, configparser, shutil, re, glob
+import os, sys, time, json, configparser, shutil, re, glob
 from urllib.parse import parse_qs
 
 # Settings in /usr/etc/cappysan.conf, shared with the start and stop hooks
@@ -44,6 +44,8 @@ DOWNLOADS = {
     'hosts':       '/etc/hosts',
 }
 DOCKER_START_STOP = '/usr/local/AppCentral/docker-ce/CONTROL/start-stop.sh'
+# Restart in progress: stopping or starting, removed once Docker is started
+DOCKER_STATE      = '/tmp/cappysan-system-tweaks.docker-restart'
 # ASUSTOR Nginx, the package name has the version: nginx-1.18.0
 NGINX_PKG         = 'nginx-1.*'
 PHP_PKG           = 'php8*'
@@ -119,6 +121,47 @@ def nginx_uptime():
         return -1
 
 
+def docker_state():
+    """'stopping', 'starting', or '' when no restart is in progress."""
+    try:
+        # A restart is killed after 2 x 300 seconds (timeout -s KILL)
+        if time.time() - os.path.getmtime(DOCKER_STATE) > 660:
+            return ''
+        with open(DOCKER_STATE) as f:
+            return f.read().strip()
+    except Exception:
+        return ''
+
+
+def write_state(state):
+    try:
+        if state:
+            with open(DOCKER_STATE, 'w') as f:
+                f.write(state)
+        elif os.path.exists(DOCKER_STATE):
+            os.remove(DOCKER_STATE)
+    except Exception:
+        pass
+
+
+def install_daemon_json():
+    """Same as the start and stop hooks: /etc/docker/daemon.json gets the settings, the
+    original is kept in daemon.json.orig and put back when the settings are removed."""
+    target, orig = '/etc/docker/daemon.json', '/etc/docker/daemon.json.orig'
+    content = resolv.get_docker()
+    if content:
+        os.makedirs('/etc/docker', exist_ok=True)
+        if not os.path.exists(target):
+            open(target, 'a').close()
+        if not os.path.exists(orig):
+            shutil.copyfile(target, orig)
+        with open(target + '.tmp', 'w') as f:
+            f.write(content)
+        os.replace(target + '.tmp', target)
+    elif os.path.exists(orig):
+        os.replace(orig, target)
+
+
 def docker_uptime():
     """Seconds since dockerd started, or -1 when it is not running."""
     pid = docker_pid()
@@ -167,6 +210,7 @@ if act == 'get':
             'success':        True,
             'content':        resolv.get_docker(),
             'docker_uptime':  docker_uptime(),
+            'docker_state':   docker_state(),
             'installed':      app_installed('docker-ce'),
         })
 
@@ -229,6 +273,13 @@ elif act == 'restart-docker':
     # Same as App Central (libappcentral.so): detached with setsid, then
     #   /bin/nice -n N /usr/bin/timeout -s KILL T <start-stop.sh> stop|start
     # with a clean environment, so nothing is tied to this CGI request.
+    # The state is written before replying, so the first status request sees it.
+    try:
+        install_daemon_json()
+    except Exception as e:
+        respond({'success': False, 'error_code': 500, 'error_msg': 'daemon.json: ' + str(e)})
+        sys.exit(0)
+    write_state('stopping')
     if os.fork() == 0:
         os.setsid()
         if os.fork() == 0:
@@ -243,11 +294,13 @@ elif act == 'restart-docker':
                 'LANG': 'C',
             }
             for what in ('stop', 'start'):
+                write_state('stopping' if what == 'stop' else 'starting')
                 pid = os.fork()
                 if pid == 0:
                     os.execve('/bin/nice', ['/bin/nice', '-n', '0', '/usr/bin/timeout', '-s', 'KILL', '300',
                                             DOCKER_START_STOP, what], env)
                 os.waitpid(pid, 0)
+            write_state('')
         os._exit(0)
     os.wait()
     respond({'success': True})
@@ -261,20 +314,19 @@ elif act == 'download' and param('file') in DOWNLOADS:
     sys.stdout.write(content)
     sys.stdout.flush()
 
-elif act in ('proxy-save', 'proxy-delete'):
+elif act == 'proxies-set':
+    # All the virtual host proxies, as a JSON list, saved and applied at once
     try:
-        if act == 'proxy-save':
-            resolv.save_proxy(param('old_host').strip(), {
-                'host':           param('host').strip(),
-                'enabled':        param('enabled', '1') in ('1', 'true', 'yes', 'on'),
-                'http':           param('http').strip(),
-                'http_proxy_to':  param('http_proxy_to').strip(),
-                'https':          param('https') in ('1', 'true', 'yes', 'on'),
-                'https_proxy_to': param('https_proxy_to').strip(),
-                'https_verify':   param('https_verify') in ('1', 'true', 'yes', 'on'),
-            })
-        else:
-            resolv.delete_proxy(param('host').strip())
+        truth = lambda v: v in (True, 1, '1', 'true', 'yes', 'on')
+        resolv.save_proxies([{
+            'host':           str(p.get('host', '')).strip(),
+            'enabled':        truth(p.get('enabled', True)),
+            'http':           str(p.get('http', '')).strip(),
+            'http_proxy_to':  str(p.get('http_proxy_to', '')).strip(),
+            'https':          truth(p.get('https')),
+            'https_proxy_to': str(p.get('https_proxy_to', '')).strip(),
+            'https_verify':   truth(p.get('https_verify')),
+        } for p in json.loads(param('content') or '[]')])
         respond({'success': True, 'proxies': resolv.list_proxies()})
     except Exception as e:
         respond({'success': False, 'error_code': 500, 'error_msg': str(e)})
@@ -283,7 +335,7 @@ elif act == 'nginx-status':
     respond({'success': True, 'nginx_uptime': nginx_uptime()})
 
 elif act == 'docker-status':
-    respond({'success': True, 'docker_uptime': docker_uptime()})
+    respond({'success': True, 'docker_uptime': docker_uptime(), 'docker_state': docker_state()})
 
 else:
     respond({'success': False, 'error_code': 400, 'error_msg': 'Unknown action: {}'.format(act)})

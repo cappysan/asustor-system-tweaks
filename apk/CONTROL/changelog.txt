@@ -4,6 +4,14 @@ Changes relevant to the users of Cappysan's Asustor System Tweaks APK are docume
 
 This project adheres to [CalVer Versioning](https://calver.org/).
 
+
+## 2026.11.30-r121 - 2026-11-30
+
+### Added
+
+- Added DNS watchdog.
+
+
 ## 2026.11.29-r116 - 2026-11-29
 
 ### Changed

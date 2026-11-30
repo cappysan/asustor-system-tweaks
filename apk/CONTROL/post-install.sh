@@ -21,6 +21,13 @@ fi
 chown -R root:root ${APKG_PKG_DIR}
 
 
+# Crontab
+# =======
+# Watchdog: write /etc/resolv.conf again when it was replaced, cf: start-stop.sh
+logger "[${WHAT}] Installing crontab..."
+(crontab -l 2>/dev/null; echo "*/2 * * * * ${APKG_PKG_DIR}/CONTROL/start-stop.sh watchdog >/dev/null 2>&1") | sort | uniq | crontab -
+
+
 logger "[${WHAT}] Application installed."
 
 # ------------------------------------------------------------------------------

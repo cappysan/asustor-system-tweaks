@@ -35,7 +35,11 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
                     // Same classes as the ADM applications with a tab panel (cf: AS.ARC._appSelectorBase.openFn)
                     win.el.dom.querySelector('.x-window-header').classList.add('as-window-header-no-tab');
                     win.el.dom.classList.add('as-fnunction-panel-has-tab');
-                    win.down('#main').layout.splitters.west.setWidth(10);
+                    // 10px divider as in RADIUS Server; the layout must be redone, otherwise the
+                    // content keeps the space of the default divider and covers the rest of it
+                    var main = win.down('#main');
+                    main.layout.splitters.west.setWidth(10);
+                    if (main.updateLayout) { main.updateLayout(); } else { main.doLayout(); }
                     fn.navGrid.getSelectionModel().select(0);
                 },
                 // The positions are only up to date once the window layout is done
@@ -43,6 +47,13 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
                     Ext.defer(function () {
                         if (fn.win && !fn.win.isDestroyed) { fn.resizeResultTextarea(); }
                     }, 50);
+                },
+                // Unsaved settings: ask before closing, cf: confirmLeave
+                beforeclose: function (win) {
+                    if (fn._closeConfirmed) { return true; }
+                    if (!fn.activePageChanged()) { return true; }
+                    fn.confirmLeave(function () { fn._closeConfirmed = true; win.close(); });
+                    return false;
                 },
                 close: function () {
                     fn.stopDockerStatus();
@@ -137,6 +148,12 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
                         titles[i].style.opacity = (w === 54 || w === 64) ? '0' : '1';
                     }
                 },
+                beforeselect: function (model, record) {
+                    if (fn._confirmed) { fn._confirmed = false; return true; }
+                    if (!fn.activePageChanged()) { return true; }
+                    fn.confirmLeave(function () { fn._confirmed = true; model.select(record); });
+                    return false;
+                },
                 selectionchange: function (model, selections) {
                     if (selections.length > 0) {
                         fn.switchTab(selections[0].get('tabId'));
@@ -179,6 +196,12 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
                 minButtonWidth: 90,
                 items:          [],
                 listeners: {
+                    beforetabchange: function (panel, newTab, oldTab) {
+                        if (fn._confirmed) { fn._confirmed = false; return true; }
+                        if (!oldTab || !fn.pageChanged(oldTab)) { return true; }
+                        fn.confirmLeave(function () { fn._confirmed = true; panel.setActiveTab(newTab); });
+                        return false;
+                    },
                     tabchange: function () { Ext.defer(function () { fn.resizeResultTextarea(); }, 50); }
                 }
             }));
@@ -200,6 +223,11 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
                 }
             });
             tabPanel.setActiveTab(active);
+            if (fn._pendingTip) {
+                var tip = fn._pendingTip;
+                fn._pendingTip = null;
+                Ext.defer(function () { fn.showStatusTip(tip); }, 100);
+            }
             Ext.defer(function () { fn.resizeResultTextarea(); }, 150);
         };
 
@@ -232,6 +260,8 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
     renderNginxTab: function (tabPanel, json) {
         var fn = this;
 
+        fn._webcenterJson = json;
+
         tabPanel.add(Ext.create('Ext.panel.Panel', {
             title:  _S('SYSTEMTWEAKS', 'TAB_GENERAL'),
             height: '100%',
@@ -252,8 +282,75 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
                 style:    'margin-top: 20px;',
                 defaults: { anchor: '100%' },
                 items:    [fn.getProxiesGrid(json.proxies || [])]
+            }],
+            dockedItems: [{
+                xtype: 'toolbar',
+                dock:  'bottom',
+                ui:    'footer',
+                items: [
+                    fn.statusTipConfig(),
+                    { xtype: 'component', flex: 1 },
+                    {
+                        xtype:   'button',
+                        text:    _S('COMMON', 'APPLY'),
+                        handler: function () { fn.saveWebCenterTab(); }
+                    }
+                ]
             }]
         }));
+    },
+
+    PROXY_FIELDS: ['host', 'enabled', 'http', 'http_proxy_to', 'https', 'https_proxy_to', 'https_verify'],
+
+    proxiesList: function () {
+        var fn   = this,
+            grid = fn.win.down('#proxiesGrid'),
+            list = [];
+        if (!grid) { return null; }
+        grid.getStore().each(function (rec) {
+            var p = {};
+            Ext.each(fn.PROXY_FIELDS, function (f) { p[f] = rec.get(f); });
+            list.push(p);
+        });
+        return list;
+    },
+
+    webcenterChanged: function () {
+        var fn    = this,
+            list  = fn.proxiesList(),
+            saved = [];
+        if (list === null) { return false; }
+        Ext.each((fn._webcenterJson || {}).proxies || [], function (rec) {
+            var p = {};
+            Ext.each(fn.PROXY_FIELDS, function (f) { p[f] = rec[f]; });
+            saved.push(p);
+        });
+        return fn.canonicalJson(list) !== fn.canonicalJson(saved);
+    },
+
+    saveWebCenterTab: function () {
+        var fn = this;
+
+        if (!fn.webcenterChanged()) {
+            fn.showStatusTip('unchanged');
+            return;
+        }
+
+        fn.win.el.mask(_S('COMMON', 'APPLYING'));
+        AS.ARC.ajax({
+            url:    AS.ARC.util.getApiUrlWithSid(fn.apiUrl, { act: 'proxies-set' }),
+            method: 'post',
+            params: { content: JSON.stringify(fn.proxiesList()) },
+            success: function () {
+                fn.win.el.unmask();
+                fn._pendingTip = 'applied';
+                fn.switchTab('webcenter');
+            },
+            failure: function (json) {
+                fn.win.el.unmask();
+                AS.ARC.util.showMsgWindow({ 5000: _S('COMMON', 'SESSION_TIMEOUT') }, json, fn.win);
+            }
+        });
     },
 
     getProxiesGrid: function (proxies) {
@@ -341,26 +438,6 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
         return grid;
     },
 
-    proxyRequest: function (act, params, store, onSuccess) {
-        var fn = this;
-
-        fn.win.el.mask(_S('COMMON', 'APPLYING'));
-        AS.ARC.ajax({
-            url:    AS.ARC.util.getApiUrlWithSid(fn.apiUrl, { act: act }),
-            method: 'post',
-            params: params,
-            success: function (json) {
-                fn.win.el.unmask();
-                store.loadData(json.proxies || []);
-                if (onSuccess) { onSuccess(); }
-            },
-            failure: function (json) {
-                fn.win.el.unmask();
-                AS.ARC.util.showMsgWindow({ 5000: _S('COMMON', 'SESSION_TIMEOUT') }, json, fn.win);
-            }
-        });
-    },
-
     confirmDeleteProxy: function (record, store) {
         var fn = this,
             popup;
@@ -379,7 +456,7 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
                 text:    _S('SYSTEMTWEAKS', 'BTN_DELETE'),
                 handler: function () {
                     popup.close();
-                    fn.proxyRequest('proxy-delete', { host: record.get('host') }, store);
+                    store.remove(record);
                 }
             }, {
                 text:    _S('COMMON', 'CANCEL'),
@@ -509,16 +586,21 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
                     if (http === 'redirect' && !https) { httpF.markInvalid(_S('SYSTEMTWEAKS', 'ERR_REDIRECT_HTTPS')); return; }
                     if (http === 'none' && !https)     { httpF.markInvalid(_S('SYSTEMTWEAKS', 'ERR_HTTP_OR_HTTPS')); return; }
 
-                    fn.proxyRequest('proxy-save', {
-                        old_host:       record ? record.get('host') : '',
+                    var duplicate = store.findBy(function (r) { return r !== record && r.get('host') === host; }) !== -1;
+                    if (duplicate) { hostF.markInvalid(_S('SYSTEMTWEAKS', 'ERR_HOST_EXISTS')); return; }
+
+                    // Saved and applied with the Apply button
+                    var values = {
                         host:           host,
-                        enabled:        popup.down('#proxyEnabled').getValue() ? '1' : '0',
+                        enabled:        !!popup.down('#proxyEnabled').getValue(),
                         http:           http,
-                        http_proxy_to:  httpTo,
-                        https:          https ? '1' : '0',
-                        https_proxy_to: httpsTo,
-                        https_verify:   popup.down('#proxyHttpsVerify').getValue() ? '1' : '0'
-                    }, store, function () { popup.close(); });
+                        http_proxy_to:  http === 'proxy' ? httpTo : '',
+                        https:          !!https,
+                        https_proxy_to: https ? httpsTo : '',
+                        https_verify:   !!popup.down('#proxyHttpsVerify').getValue()
+                    };
+                    if (record) { record.set(values); } else { store.add(values); }
+                    popup.close();
                 }
             }, {
                 text:    _S('COMMON', 'CANCEL'),
@@ -605,6 +687,174 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
         });
     },
 
+    /* ── Status tip ─────────────────────────────────────────────────────── */
+    // Same field, icons, texts and animation as the ADM applications, cf: AS.ARC.statusTip
+    statusTipConfig: function () {
+        return { xtype: 'displayfield', itemId: 'statusTip', width: 350, hidden: true, value: '' };
+    },
+
+    showStatusTip: function (kind) {
+        var fn       = this,
+            tabPanel = (fn.win && !fn.win.isDestroyed) ? fn.win.down('#tabPanel') : null,
+            page     = tabPanel ? tabPanel.getActiveTab() : null,
+            field    = page ? page.down('#statusTip') : null,
+            icon, text;
+
+        if (!field || !field.el) { return; }
+
+        if (kind === 'unchanged') {
+            // AS.ARC.statusTip.showSetNotChange
+            icon = '<img style="margin-right:8px;" src="resources/images/icons/' + AS.ARC.util.fixDc('alert.png') + '" alt="" >';
+            text = '<span>' + _S('COMMON', 'SETTING_NO_CHANGE') + '</span>';
+        } else {
+            // AS.ARC.statusTip.showApply
+            icon = '<img style="margin-right:8px;" src="resources/images/icons/common_16x16/' + AS.ARC.util.fixDc('common-icon_16X16_status_tip_ok.png') + '" alt="" >';
+            text = '<span>' + _S('COMMON', 'APPLY_CHANGE') + '</span>';
+        }
+
+        // AS.ARC.statusTip.showMsgAfterApply
+        if (fn._tipTimer) { clearTimeout(fn._tipTimer); }
+        field.hide();
+        field.setValue(icon + ' ' + text);
+        field.el.fadeIn({ useDisplay: true });
+        field.show();
+        fn._tipTimer = setTimeout(function () {
+            if (field.el && !field.isDestroyed) { field.el.fadeOut({ useDisplay: false }); }
+            fn._tipTimer = null;
+        }, 5000);
+    },
+
+    /* ── Unsaved settings ───────────────────────────────────────────────── */
+    // Same confirmation as the ADM applications, cf: AS.ARC.fnTabPanel.onDataConfirm
+    confirmLeave: function (onYes) {
+        var fn = this,
+            popup;
+
+        popup = Ext.create('AS.ARC.msgWindow', {
+            parentWin: fn.win,
+            title:     _S('COMMON', 'CONFIRMATION'),
+            width:     400,
+            height:    200,
+            iconType:  'question',
+            asItems:   [{ xtype: 'displayfield', value: _S('COMMON', 'CONFIRM_SETTING_MODIFY') }],
+            fbar: [{
+                text:    _S('COMMON', 'YES'),
+                handler: function () { popup.close(); onYes(); }
+            }, {
+                text:    _S('COMMON', 'NO'),
+                handler: function () { popup.close(); }
+            }]
+        });
+        popup.show();
+    },
+
+    activePageChanged: function () {
+        var fn       = this,
+            tabPanel = (fn.win && !fn.win.isDestroyed) ? fn.win.down('#tabPanel') : null,
+            page     = tabPanel ? tabPanel.getActiveTab() : null;
+        return page ? fn.pageChanged(page) : false;
+    },
+
+    // Settings of the page differ from the ones loaded
+    pageChanged: function (page) {
+        var fn = this;
+        if (page.down('#dnsOverride'))     { return fn.dnsChanged(); }
+        if (page.down('#hostsGrid'))       { return fn.hostsChanged(); }
+        if (page.down('#dockerLogDriver')) { return fn.dockerChanged(); }
+        if (page.down('#proxiesGrid'))     { return fn.webcenterChanged(); }
+        return false;
+    },
+
+    dnsChanged: function () {
+        var fn       = this,
+            override = fn.win.down('#dnsOverride'),
+            search   = fn.win.down('#dnsSearch'),
+            options  = fn.win.down('#dnsOptions'),
+            json     = fn._dnsJson || {};
+        if (!override || !search || !options) { return false; }
+        return !(!!override.getValue() === (json.override === true) &&
+                 fn.cleanDnsList(search.getValue())  === fn.cleanDnsList(json.search) &&
+                 fn.cleanDnsList(options.getValue()) === fn.cleanDnsList(json.options));
+    },
+
+    hostsLines: function () {
+        var grid  = this.win.down('#hostsGrid'),
+            lines = [];
+        if (!grid) { return null; }
+        grid.getStore().each(function (rec) {
+            var ip   = Ext.String.trim(rec.get('ip')),
+                host = Ext.String.trim(rec.get('host'));
+            if (ip && host) { lines.push(ip + '\t' + host); }
+        });
+        return lines;
+    },
+
+    normalizeHosts: function (text) {
+        return Ext.Array.filter(Ext.Array.map(String(text || '').split('\n'), function (l) {
+            return Ext.String.trim(l.split('#')[0]).split(/\s+/).join(' ');
+        }), function (l) { return l !== ''; }).join('\n');
+    },
+
+    hostsChanged: function () {
+        var fn    = this,
+            lines = fn.hostsLines();
+        if (lines === null) { return false; }
+        return fn.normalizeHosts(lines.join('\n')) !== fn.normalizeHosts((fn._hostsJson || {}).content);
+    },
+
+    // daemon.json settings of the Docker tab, the empty fields use their defaults
+    dockerConfig: function () {
+        var fn          = this,
+            logDriver   = fn.win.down('#dockerLogDriver'),
+            maxSizeNum  = fn.win.down('#dockerMaxSizeNum'),
+            maxSizeUnit = fn.win.down('#dockerMaxSizeUnit'),
+            maxFile     = fn.win.down('#dockerMaxFile'),
+            liveRestore = fn.win.down('#dockerLiveRestore'),
+            metricsEnabled = fn.win.down('#dockerMetricsEnabled'),
+            metrics     = fn.win.down('#dockerMetrics'),
+            cfg         = {};
+
+        if (!logDriver) { return null; }
+        if (logDriver.getValue() !== 'default') {
+            var sizeNum = (maxSizeNum.getValue() !== null && maxSizeNum.getValue() !== '') ? maxSizeNum.getValue() : 256;
+            var fileNum = (maxFile.getValue()    !== null && maxFile.getValue()    !== '') ? maxFile.getValue()    : 7;
+            cfg['log-driver'] = logDriver.getValue();
+            cfg['log-opts'] = {
+                'max-size': String(parseInt(sizeNum, 10)) + maxSizeUnit.getValue(),
+                'max-file': String(parseInt(fileNum, 10))
+            };
+        }
+        if (liveRestore.getValue()) { cfg['live-restore'] = true; }
+        if (metricsEnabled && metricsEnabled.getValue()) {
+            var metricsVal = metrics ? Ext.String.trim(metrics.getValue()) : '';
+            cfg['metrics-addr'] = metricsVal || '0.0.0.0:9323';
+        }
+        return cfg;
+    },
+
+    dockerChanged: function () {
+        var fn  = this,
+            cfg = fn.dockerConfig(),
+            current;
+        if (cfg === null) { return false; }
+        try { current = JSON.parse((fn._dockerJson || {}).content || '{}') || {}; } catch (e) { return true; }
+        return fn.canonicalJson(current) !== fn.canonicalJson(cfg);
+    },
+
+    // Same JSON whatever the key order
+    canonicalJson: function (value) {
+        var fn = this;
+        if (Ext.isArray(value)) {
+            return '[' + Ext.Array.map(value, function (v) { return fn.canonicalJson(v); }).join(',') + ']';
+        }
+        if (value !== null && typeof value === 'object') {
+            return '{' + Ext.Array.map(Ext.Object.getKeys(value).sort(), function (k) {
+                return JSON.stringify(k) + ':' + fn.canonicalJson(value[k]);
+            }).join(',') + '}';
+        }
+        return JSON.stringify(value);
+    },
+
     /* ── DNS tab ────────────────────────────────────────────────────────── */
     renderDnsTab: function (cardPanel, json) {
         var fn         = this,
@@ -681,6 +931,7 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
                 dock:  'bottom',
                 ui:    'footer',
                 items: [
+                    fn.statusTipConfig(),
                     { xtype: 'component', flex: 1 },
                     {
                         xtype:   'button',
@@ -707,18 +958,26 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
 
         var json = fn._dnsJson || {};
 
-        // Not overridden: the file generated by ADM is used
-        if (!override.getValue()) {
-            preview.setValue(json.default_content || '');
-            return;
-        }
-
         var lines      = [],
             searchVal  = fn.cleanDnsList(search.getValue()),
             optionsVal = fn.cleanDnsList(options.getValue());
 
         if (searchVal)  { lines.push('search '  + searchVal); }
         if (optionsVal) { lines.push('options ' + optionsVal); }
+
+        // Not overridden: the file generated by ADM, with the search and options lines
+        // added or replaced (cf: tweaks.merge)
+        if (!override.getValue()) {
+            Ext.each(String(json.default_content || '').replace(/\n$/, '').split('\n'), function (line) {
+                var word = (Ext.String.trim(line).split(/\s+/))[0];
+                if (searchVal && (word === 'search' || word === 'domain')) { return; }
+                if (optionsVal && word === 'options') { return; }
+                lines.push(line);
+            });
+            preview.setValue(lines.join('\n'));
+            return;
+        }
+
         Ext.each(json.nameservers || [], function (ns) { lines.push('nameserver ' + ns); });
 
         preview.setValue(lines.join('\n'));
@@ -729,6 +988,11 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
             override = fn.win.down('#dnsOverride'),
             search   = fn.win.down('#dnsSearch'),
             options  = fn.win.down('#dnsOptions');
+
+        if (!fn.dnsChanged()) {
+            fn.showStatusTip('unchanged');
+            return;
+        }
 
         fn.win.el.mask(_S('COMMON', 'APPLYING'));
         AS.ARC.ajax({
@@ -741,6 +1005,7 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
             },
             success: function () {
                 fn.win.el.unmask();
+                fn._pendingTip = 'applied';
                 fn.switchTab('dns');
             },
             failure: function (json) {
@@ -754,6 +1019,8 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
     renderDockerTab: function (cardPanel, json) {
         var fn  = this,
             cfg = {};
+
+        fn._dockerJson = json;
 
         // Parse existing daemon.json content; empty content becomes {}
         var rawContent = json.content || '';
@@ -778,7 +1045,7 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
                 xtype:  'box',
                 itemId: 'dockerStatus',
                 style:  'margin: 0 0 10px 0;',
-                html:   fn.dockerStatusHtml(json.docker_uptime)
+                html:   fn.dockerStatusHtml(json.docker_uptime, json.docker_state)
             }, {
                 xtype:    'fieldset',
                 title:    _S('SYSTEMTWEAKS', 'SECTION_GLOBAL'),
@@ -919,16 +1186,8 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
                 dock:  'bottom',
                 ui:    'footer',
                 items: [
+                    fn.statusTipConfig(),
                     { xtype: 'component', flex: 1 },
-                    {
-                        xtype:   'button',
-                        itemId:  'dockerRestartBtn',
-                        text:    _S('SYSTEMTWEAKS', 'BTN_RESTART_DOCKER'),
-                        handler: function (btn) { fn.restartDocker(btn); },
-                        listeners: {
-                            afterrender: function (btn) { fn.lockRestartButton(btn); }
-                        }
-                    },
                     {
                         xtype:   'button',
                         text:    _S('COMMON', 'APPLY'),
@@ -939,60 +1198,73 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
         }));
     },
 
-    restartDocker: function (btn) {
-        var fn = this;
+    // Docker restart after Apply: it is slow, a popup shows its progress until Docker
+    // is started again
+    restartDocker: function () {
+        var fn = this,
+            popup, timer,
+            started = Date.now();
 
-        // Prevent repeated clicks while docker restarts, even across tab switches
-        fn._dockerRestartAt    = Date.now();
-        fn._dockerRestartUntil = fn._dockerRestartAt + 30000;
-        if (btn) { fn.lockRestartButton(btn); }
+        popup = Ext.create('AS.ARC.msgWindow', {
+            parentWin: fn.win,
+            title:     _S('SYSTEMTWEAKS', 'TAB_DOCKER'),
+            width:     400,
+            height:    180,
+            iconType:  'info',
+            closable:  false,
+            asItems:   [{ xtype: 'displayfield', itemId: 'dockerRestartMsg', value: fn.dockerStateHtml('stopping') }],
+            fbar:      []
+        });
+        popup.show();
 
-        var box = fn.win.down('#dockerStatus');
-        if (box) { box.update(fn.dockerStatusHtml(null)); }
+        var finish = function () {
+            clearInterval(timer);
+            if (!popup.isDestroyed) { popup.close(); }
+            if (fn.win && !fn.win.isDestroyed) {
+                fn._pendingTip = 'applied';
+                fn.switchTab('docker');
+            }
+        };
 
-        fn.win.el.mask(_S('COMMON', 'APPLYING'));
+        var poll = function () {
+            AS.ARC.ajax({
+                url:    AS.ARC.util.getApiUrlWithSid(fn.apiUrl, { act: 'docker-status' }),
+                method: 'post',
+                success: function (json) {
+                    var msg = popup.isDestroyed ? null : popup.down('#dockerRestartMsg');
+                    if (json.docker_state) {
+                        if (msg) { msg.setValue(fn.dockerStateHtml(json.docker_state)); }
+                    } else {
+                        finish();
+                    }
+                },
+                failure: function () {}
+            });
+            // Safety limit: the popup closes after 2 minutes
+            if (Date.now() - started > 120000) { finish(); }
+        };
+
         AS.ARC.ajax({
             url:    AS.ARC.util.getApiUrlWithSid(fn.apiUrl, { act: 'restart-docker' }),
             method: 'post',
-            success: function () { fn.win.el.unmask(); fn.pollDockerStatus(); },
+            success: function () { timer = setInterval(poll, 2000); },
             failure: function (json) {
-                fn.win.el.unmask();
+                if (!popup.isDestroyed) { popup.close(); }
                 AS.ARC.util.showMsgWindow({ 5000: _S('COMMON', 'SESSION_TIMEOUT') }, json, fn.win);
             }
         });
     },
 
-    lockRestartButton: function (btn) {
-        var fn        = this,
-            remaining = (fn._dockerRestartUntil || 0) - Date.now();
-
-        if (remaining <= 0) { return; }
-        btn.disable();
-        Ext.defer(function () {
-            if (!btn.isDestroyed) { btn.enable(); }
-        }, remaining);
+    dockerStateHtml: function (state) {
+        return '<span style="color:#ef6c00;font-weight:bold;">' +
+               _S('SYSTEMTWEAKS', state === 'starting' ? 'STATUS_DOCKER_STARTING' : 'STATUS_DOCKER_STOPPING') + '</span>';
     },
 
-    isDockerRestarting: function (uptime) {
-        var fn = this,
-            now = Date.now();
-
-        if (!fn._dockerRestartAt || now >= fn._dockerRestartUntil) { return false; }
-        // Restart is over once dockerd runs and was started after the click
-        if (typeof uptime === 'number' && uptime >= 0 && uptime * 1000 <= (now - fn._dockerRestartAt) + 2000) {
-            fn._dockerRestartAt = null;
-            return false;
-        }
-        return true;
-    },
-
-    dockerStatusHtml: function (uptime) {
-        var up = (typeof uptime === 'number' && uptime >= 0);
-        if (this.isDockerRestarting(uptime)) {
-            return AS.ARC.util.fontToBold(_S('SYSTEMTWEAKS', 'LABEL_DOCKER_UPTIME')) + ' ' +
-                   '<span style="color:#ef6c00;font-weight:bold;">' + _S('SYSTEMTWEAKS', 'STATUS_RESTARTING') + '</span>';
-        }
-        return AS.ARC.util.fontToBold(_S('SYSTEMTWEAKS', 'LABEL_DOCKER_UPTIME')) + ' ' +
+    dockerStatusHtml: function (uptime, state) {
+        var up    = (typeof uptime === 'number' && uptime >= 0),
+            label = AS.ARC.util.fontToBold(_S('SYSTEMTWEAKS', 'LABEL_DOCKER_UPTIME')) + ' ';
+        if (state) { return label + this.dockerStateHtml(state); }
+        return label +
                (up ? '<span style="color:#2e7d32;font-weight:bold;">' + this.formatDuration(uptime) + '</span>'
                    : '<span style="color:#c62828;font-weight:bold;">' + _S('SYSTEMTWEAKS', 'STATUS_DOWN') + '</span>');
     },
@@ -1038,7 +1310,7 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
             method: 'post',
             success: function (json) {
                 var b = (fn.win && !fn.win.isDestroyed) ? fn.win.down('#dockerStatus') : null;
-                if (b) { b.update(fn.dockerStatusHtml(json.docker_uptime)); }
+                if (b) { b.update(fn.dockerStatusHtml(json.docker_uptime, json.docker_state)); }
             },
             failure: function () {}
         });
@@ -1125,6 +1397,11 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
         // Build daemon.json content in JS — single line to avoid CGI multiline issues
         var content = JSON.stringify(cfg);
 
+        if (!fn.dockerChanged()) {
+            fn.showStatusTip('unchanged');
+            return;
+        }
+
         fn.win.el.mask(_S('COMMON', 'APPLYING'));
         AS.ARC.ajax({
             url:    AS.ARC.util.getApiUrlWithSid(fn.apiUrl, { act: 'set', tab: 'docker' }),
@@ -1132,7 +1409,7 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
             params: { content: content },
             success: function () {
                 fn.win.el.unmask();
-                fn.switchTab('docker');
+                fn.restartDocker();
             },
             failure: function (json) {
                 fn.win.el.unmask();
@@ -1278,6 +1555,7 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
                 dock:  'bottom',
                 ui:    'footer',
                 items: [
+                    fn.statusTipConfig(),
                     { xtype: 'component', flex: 1 },
                     {
                         xtype:   'button',
@@ -1463,6 +1741,11 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
             if (ip && host) { lines.push(ip + '\t' + host); }
         });
 
+        if (!fn.hostsChanged()) {
+            fn.showStatusTip('unchanged');
+            return;
+        }
+
         fn.win.el.mask(_S('COMMON', 'APPLYING'));
         AS.ARC.ajax({
             url:    AS.ARC.util.getApiUrlWithSid(fn.apiUrl, { act: 'set', tab: 'hosts' }),
@@ -1473,7 +1756,7 @@ Ext.define('AS.ARC.apps.systemtweaks.core', {
                 AS.ARC.ajax({
                     url:    AS.ARC.util.getApiUrlWithSid(fn.apiUrl, { act: 'restart' }),
                     method: 'post',
-                    success: function () { fn.switchTab('hosts'); },
+                    success: function () { fn._pendingTip = 'applied'; fn.switchTab('hosts'); },
                     failure: function () { fn.switchTab('hosts'); }
                 });
             },
