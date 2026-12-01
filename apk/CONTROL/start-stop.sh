@@ -19,12 +19,14 @@ case $1 in
     ;;
 
   stop)
-    # Don't remove to re-install the files, with double docker restart
+    # Stopping puts back the system files of ADM (resolv.conf, hosts, daemon.json,
+    # Nginx websites). The settings, /usr/etc/cappysan.conf, are never removed.
+    # During an upgrade the system files are kept as they are, to avoid restarting
+    # Docker twice: the new version applies them again when it starts.
     if test "x${APKG_PKG_STATUS}" == "xupgrade" -o "x${APKG_PKG_STATUS}" == "xswitch"; then
-      logger "[${WHAT}] Not removing user configuration since it's an upgrade..."
       exit 0
     fi
-    logger "[${WHAT}] Removing system tweaks..."
+    logger "[${WHAT}] Disabling system tweaks..."
     rm -f "${APKG_PKG_DIR}/active"
     ./CONTROL/stop-hook.sh
     ;;

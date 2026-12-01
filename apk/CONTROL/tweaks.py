@@ -49,6 +49,11 @@ RESOLV_ORIG = '/etc/resolv.conf.orig'
 
 
 def load():
+    # The file holds passwords: always readable by root only
+    try:
+        os.chmod(CONF_FILE, 0o600)
+    except Exception:
+        pass
     cp = configparser.RawConfigParser()
     cp.optionxform = str  # keep the case of the Docker option names
     try:
